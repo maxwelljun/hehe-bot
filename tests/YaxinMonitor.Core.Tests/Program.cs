@@ -311,7 +311,7 @@ var tests = new (string Name, Action Run)[]
         Directory.CreateDirectory(store.DirectoryPath);
         File.WriteAllText(store.SettingsPath, "{\"Version\":1,\"Mode\":\"ReadOnly\",\"AllowedBundle\":\"index.0e81c.js\"}");
         YaxinSettings settings = store.LoadSettings();
-        Equal(FixedStrategy.Id + "-trend1", settings.Strategy.Id);
+        Equal(FixedStrategy.Id + "-trend2", settings.Strategy.Id);
     })),
     ("Custom settings persist all strategy fields", () => WithStore(store =>
     {
@@ -574,42 +574,29 @@ var tests = new (string Name, Action Run)[]
         BetCandidate second = Candidate(engine.Observe(snapshot, Now().AddMinutes(1)));
         Equal(BetSide.Player, second.Side); Equal(20m, second.Amount); Equal(2, second.Attempt);
     }),
-    ("Single alternation trend alternates sides and stops after three wins", () =>
+    ("Single alternation bets opposite and chases losses on the same side", () =>
     {
         var (engine, snapshot) = Ready([1, 2, 1, 2, 1, 2], Patterns(StrategyPattern.SingleAlternation));
         BetCandidate first = SubmitAndAccept(engine, Candidate(engine.Observe(snapshot, Now())));
         Equal(BetSide.Banker, first.Side); Equal(10m, first.Amount);
+        snapshot = snapshot with { GameSeq = 8, History = [.. snapshot.History, 2] };
+        BetCandidate second = Candidate(engine.Observe(snapshot, Now().AddMinutes(1)));
+        Equal(BetSide.Banker, second.Side); Equal(20m, second.Amount);
+        SubmitAndAccept(engine, second);
+        snapshot = snapshot with { GameSeq = 9, History = [.. snapshot.History, 1] };
+        True(engine.Observe(snapshot, Now().AddMinutes(2)).OfType<ChaseCompletedEvent>().Single().Won);
+        True(engine.State.Tables[1].ActiveChase is null);
+    }),
+    ("Extended alternation triggers only once", () =>
+    {
+        var (engine, snapshot) = Ready([1, 2, 1, 2, 1, 2], Patterns(StrategyPattern.SingleAlternation));
+        SubmitAndAccept(engine, Candidate(engine.Observe(snapshot, Now())));
         snapshot = snapshot with { GameSeq = 8, History = [.. snapshot.History, 1] };
         var events = engine.Observe(snapshot, Now().AddMinutes(1));
-        False(events.OfType<SignalEvent>().Any());
-        BetCandidate second = Candidate(events);
-        Equal(BetSide.Player, second.Side); Equal(20m, second.Amount);
-        SubmitAndAccept(engine, second);
-        // 和局不推进档位，仍买闲。
-        snapshot = snapshot with { GameSeq = 9, History = [.. snapshot.History, 3] };
-        BetCandidate again = Candidate(engine.Observe(snapshot, Now().AddMinutes(2)));
-        Equal(BetSide.Player, again.Side); Equal(20m, again.Amount);
-        SubmitAndAccept(engine, again);
-        snapshot = snapshot with { GameSeq = 10, History = [.. snapshot.History, 2] };
-        BetCandidate third = Candidate(engine.Observe(snapshot, Now().AddMinutes(3)));
-        Equal(BetSide.Banker, third.Side); Equal(40m, third.Amount);
-        SubmitAndAccept(engine, third);
-        snapshot = snapshot with { GameSeq = 11, History = [.. snapshot.History, 1] };
-        events = engine.Observe(snapshot, Now().AddMinutes(4));
         True(events.OfType<ChaseCompletedEvent>().Single().Won);
-        // 图案继续延长属于同一条链，不重复触发。
         False(events.OfType<SignalEvent>().Any());
-        snapshot = snapshot with { GameSeq = 12, History = [.. snapshot.History, 2] };
-        False(engine.Observe(snapshot, Now().AddMinutes(5)).OfType<SignalEvent>().Any());
-    }),
-    ("Single alternation trend stops on the first loss", () =>
-    {
-        var (engine, snapshot) = Ready([2, 1, 2, 1, 2, 1], Patterns(StrategyPattern.SingleAlternation));
-        BetCandidate first = SubmitAndAccept(engine, Candidate(engine.Observe(snapshot, Now())));
-        Equal(BetSide.Player, first.Side);
-        snapshot = snapshot with { GameSeq = 8, History = [.. snapshot.History, 1] };
-        False(engine.Observe(snapshot, Now().AddMinutes(1)).OfType<ChaseCompletedEvent>().Single().Won);
-        True(engine.State.Tables[1].ActiveChase is null);
+        snapshot = snapshot with { GameSeq = 9, History = [.. snapshot.History, 2] };
+        False(engine.Observe(snapshot, Now().AddMinutes(2)).OfType<SignalEvent>().Any());
     }),
     ("Multiple patterns share one chase per table", () =>
     {
@@ -639,9 +626,9 @@ var tests = new (string Name, Action Run)[]
     }),
     ("Pattern selection changes strategy id and validates", () =>
     {
-        Equal(FixedStrategy.Id + "-trend1", new StrategySettings().Id);
+        Equal(FixedStrategy.Id + "-trend2", new StrategySettings().Id);
         Equal("custom-v1-6-0-0-10_20_40-p2", Patterns(StrategyPattern.DoubleAlternation).Id);
-        Equal("custom-v1-6-0-0-10_20_40-p0_2-trend1", Patterns(StrategyPattern.DoubleAlternation, StrategyPattern.Streak).Id);
+        Equal("custom-v1-6-0-0-10_20_40-p0_2-trend2", Patterns(StrategyPattern.DoubleAlternation, StrategyPattern.Streak).Id);
         Throws<ArgumentException>(() => Patterns().Validate());
         Throws<ArgumentException>(() => Patterns(StrategyPattern.Streak, StrategyPattern.Streak).Validate());
     }),

@@ -46,8 +46,9 @@ public sealed record StrategySettings
             // Streak-only settings keep their original ids so saved chases survive the upgrade.
             string patterns = Patterns is [StrategyPattern.Streak] ? ""
                 : "-p" + string.Join('_', OrderedPatterns.Select(pattern => (int)pattern));
-            // 连续同色、单跳改为顺势打法后加后缀，旧版本保存的追注任务不会按新打法继续。
-            string trend = Patterns.Any(IsTrendPattern) ? "-trend1" : "";
+            // 连续同色为顺势打法时加后缀，旧版本保存的追注任务不会按其他打法继续。
+            // trend2：1.7.5 起单跳恢复为原来的反向追注，只有连续同色顺势。
+            string trend = Patterns.Any(IsTrendPattern) ? "-trend2" : "";
             if (patterns.Length == 0 && StreakLength == FixedStrategy.StreakLength && TriggerSide == StrategyTriggerSide.Both
                 && Direction == StrategyDirection.Opposite && Stakes.SequenceEqual(FixedStrategy.Stakes))
                 return FixedStrategy.Id + trend;
@@ -78,28 +79,19 @@ public sealed record StrategySettings
     };
 
     /// <summary>
-    /// 顺势模式：连续同色、单跳不受“方向”设置影响，按图案规律继续买（连续同色买同一边，单跳买另一边）；
+    /// 顺势模式：连续同色不受“方向”设置影响，一直买同一边；
     /// 中一档就按金额序列加下一档，任意一档未中立即结束，全部档位都中也结束。
     /// </summary>
-    public static bool IsTrendPattern(StrategyPattern pattern) =>
-        pattern is StrategyPattern.Streak or StrategyPattern.SingleAlternation;
+    public static bool IsTrendPattern(StrategyPattern pattern) => pattern == StrategyPattern.Streak;
 
-    public BetSide InitialBetSide(StrategyPattern pattern, BaccaratOutcome lastSide)
-    {
-        BetSide same = lastSide switch
+    public BetSide InitialBetSide(StrategyPattern pattern, BaccaratOutcome lastSide) => pattern == StrategyPattern.Streak
+        ? lastSide switch
         {
             BaccaratOutcome.Banker => BetSide.Banker,
             BaccaratOutcome.Player => BetSide.Player,
             _ => throw new ArgumentOutOfRangeException(nameof(lastSide))
-        };
-        BetSide other = same == BetSide.Banker ? BetSide.Player : BetSide.Banker;
-        return pattern switch
-        {
-            StrategyPattern.Streak => same,
-            StrategyPattern.SingleAlternation => other,
-            _ => SelectBetSide(lastSide)
-        };
-    }
+        }
+        : SelectBetSide(lastSide);
 
     public BetSide SelectBetSide(BaccaratOutcome streakSide)
     {
@@ -121,7 +113,7 @@ public sealed record StrategySettings
     public string PatternText(StrategyPattern pattern) => pattern switch
     {
         StrategyPattern.Streak => $"连续同色 {StreakLength} 口（顺势）",
-        StrategyPattern.SingleAlternation => "单跳 6 口（顺势）",
+        StrategyPattern.SingleAlternation => "单跳 6 口",
         StrategyPattern.DoubleAlternation => "二排 6 口",
         StrategyPattern.TripleAlternation => "三排 9 口",
         StrategyPattern.OneTwoAlternation => "一拖二 6 口",

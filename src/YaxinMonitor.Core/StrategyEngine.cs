@@ -426,15 +426,10 @@ public sealed class StrategyEngine
 
     // 一拖二、一拖三：第一档买反门（chase.BetSide），之后每一档都买第一档的另一边。
     // 例如庄闲闲庄闲闲：第一档买庄，第二、三档买闲。其他模式每档都买同一边。
-    // 顺势单跳：每中一档图案继续一口一换，下一档买另一边（和局不推进档位）。
     private static BetSide AttemptSide(ChaseTaskState chase)
     {
-        bool flip = chase.Pattern switch
-        {
-            StrategyPattern.OneTwoAlternation or StrategyPattern.OneThreeAlternation => chase.AttemptIndex > 0,
-            StrategyPattern.SingleAlternation => chase.AttemptIndex % 2 == 1,
-            _ => false
-        };
+        bool flip = chase.Pattern is StrategyPattern.OneTwoAlternation or StrategyPattern.OneThreeAlternation
+            && chase.AttemptIndex > 0;
         return flip ? (chase.BetSide == BetSide.Banker ? BetSide.Player : BetSide.Banker) : chase.BetSide;
     }
 
