@@ -4,13 +4,13 @@ using System.Text.Json;
 namespace YaxinLicense.Server;
 
 public sealed record MobileLoginRequest(string? Username, string? Password);
-public sealed record MobileCommandRequest(string? MachineId, string? Action, string? OrderKey, string? Resolution);
+public sealed record MobileCommandRequest(string? MachineId, string? Action, string? OrderKey, string? Resolution, JsonElement? Settings);
 public sealed record MobileMachineView(string MachineId, string? Name, string? Note, string? Version, bool Enabled,
     JsonElement LastSeen, JsonElement Telemetry, bool Connected);
 public sealed record SyncResult(string? Id, bool Ok, string? Message);
 public sealed record ClientSync(JsonElement? Snapshot, SyncResult[]? Results);
 
-public sealed record RemoteCommand(string Id, string Action, string? OrderKey, string? Resolution);
+public sealed record RemoteCommand(string Id, string Action, string? OrderKey, string? Resolution, JsonElement? Settings = null);
 
 public sealed class RemoteCommandView
 {
@@ -28,7 +28,7 @@ public sealed class RemoteCommandView
 /// </summary>
 public sealed class RemoteHub
 {
-    public static readonly string[] Actions = ["start", "stop", "pause-orders", "resume-orders", "reconcile"];
+    public static readonly string[] Actions = ["start", "stop", "pause-orders", "resume-orders", "reconcile", "save-settings", "reset-start"];
     // 指令超过这个时间还没被客户端领取就作废，避免设备重新上线后执行过期的操作。
     private static readonly TimeSpan CommandTtl = TimeSpan.FromSeconds(60);
     private static readonly TimeSpan ViewerWindow = TimeSpan.FromSeconds(20);

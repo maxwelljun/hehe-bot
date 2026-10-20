@@ -292,12 +292,31 @@ internal sealed class ControlServer : IAsyncDisposable
             if (_revokedMessage is { } revoked) throw new InvalidOperationException(revoked);
             switch (command.Action)
             {
+                case "save-settings":
                 case "start":
-                    if (_service.IsRunning) return "监控已在运行。";
-                    if (_updating) throw new InvalidOperationException("电脑上正在更新程序，暂不能启动监控。");
+                case "reset-start":
+                {
+                    if (_service.IsRunning)
+                    {
+                        if (command.Action == "start" && command.Settings is null) return "监控已在运行。";
+                        throw new InvalidOperationException("请先停止监控再修改设置。");
+                    }
+                    if (_updating) throw new InvalidOperationException("电脑上正在更新程序，暂不能修改设置或启动监控。");
+                    YaxinSettings settings = command.Settings?.ToSettings(_settings) ?? _settings;
+                    if (command.Action == "reset-start") _service.ResetRuntimeState(settings);
+                    else if (command.Settings is not null) _service.UpdateSettings(settings);
+                    if (command.Settings is not null || command.Action == "reset-start")
+                    {
+                        _store.SaveSettings(settings);
+                        _settings = settings;
+                        OnLog("手机远程保存设置：" + settings.Strategy.Summary + "。");
+                    }
+                    if (command.Action == "save-settings") return "设置已保存。";
                     _service.Start(Path.Combine(_store.DirectoryPath, "chrome-profile"));
-                    OnLog("手机远程启动：使用已保存的设置启动专用 Chrome 和监控服务...");
-                    return "已启动，等待网站连接。";
+                    OnLog(command.Action == "reset-start" ? "手机远程重置状态并启动专用 Chrome 和监控服务..."
+                        : "手机远程启动：启动专用 Chrome 和监控服务...");
+                    return command.Action == "reset-start" ? "已重置状态并启动，等待网站连接。" : "已启动，等待网站连接。";
+                }
                 case "stop":
                     if (!_service.IsRunning) return "监控未运行。";
                     await _service.StopAsync().ConfigureAwait(false);
@@ -504,52 +523,6 @@ internal sealed class ControlServer : IAsyncDisposable
         _service.LogReceived -= OnLog;
         _commandGate.Dispose();
         _shutdown.Dispose();
-    }
-
-    private sealed record SettingsRequest
-    {
-        public string Mode { get; init; } = "ReadOnly";
-        public decimal DailyStakeLimit { get; init; }
-        public decimal MaxReservedStake { get; init; }
-        public int MinimumSeconds { get; init; } = 8;
-        public bool PlayAcceptedSound { get; init; } = true;
-        public string[] Patterns { get; init; } = ["Streak"];
-        public string TriggerSide { get; init; } = "Both";
-        public int StreakLength { get; init; } = 6;
-        public string Direction { get; init; } = "Opposite";
-        public string Stakes { get; init; } = "10,20,40";
-
-        public YaxinSettings ToSettings(YaxinSettings current)
-        {
-            if (!Enum.TryParse(Mode, out MonitorMode mode)) throw new ArgumentException("运行模式无效。");
-            StrategyPattern[] patterns = (Patterns ?? [])
-                .Select(value => Enum.TryParse(value, out StrategyPattern pattern) && Enum.IsDefined(pattern)
-                    ? pattern : throw new ArgumentException("识别模式无效。"))
-                .ToArray();
-            if (!Enum.TryParse(TriggerSide, out StrategyTriggerSide triggerSide)) throw new ArgumentException("触发走势无效。");
-            if (!Enum.TryParse(Direction, out StrategyDirection direction)) throw new ArgumentException("下注方向无效。");
-            decimal[] stakes = Stakes.Split([',', '，', ';', '；', ' '], StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
-                .Select(value => decimal.TryParse(value, out decimal amount) ? amount : throw new ArgumentException($"无法识别金额：{value}"))
-                .ToArray();
-            var settings = current with
-            {
-                Mode = mode,
-                DailyStakeLimit = DailyStakeLimit,
-                MaxReservedStake = MaxReservedStake,
-                MinimumRemainingMilliseconds = checked(MinimumSeconds * 1000),
-                PlayAcceptedSound = PlayAcceptedSound,
-                Strategy = new StrategySettings
-                {
-                    Patterns = patterns,
-                    TriggerSide = triggerSide,
-                    StreakLength = StreakLength,
-                    Direction = direction,
-                    Stakes = stakes
-                }
-            };
-            settings.Validate();
-            return settings;
-        }
     }
 
     private sealed record LoginRequest

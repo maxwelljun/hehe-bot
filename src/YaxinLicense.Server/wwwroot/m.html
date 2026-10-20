@@ -55,6 +55,13 @@
     .cmd { display: flex; justify-content: space-between; gap: 8px; padding: 5px 0; font-size: 13px; border-bottom: 1px solid #f0f2f3; }
     .cmd:last-child { border-bottom: 0; }
     .ok { color: var(--green); } .failed { color: var(--red); } .pending, .running { color: var(--amber); }
+    .form label { display: block; margin-bottom: 10px; color: var(--muted); font-size: 13px; }
+    .form input:not([type=checkbox]), .form select { display: block; width: 100%; height: 40px; margin-top: 4px; padding: 0 10px; border: 1px solid #bbc4ca; border-radius: 8px; background: #fff; font: inherit; color: var(--text); }
+    .form .checks { display: grid; grid-template-columns: repeat(2, 1fr); gap: 6px 10px; margin-top: 6px; color: var(--text); font-size: 14px; }
+    .form .check { display: flex; align-items: center; gap: 6px; margin: 0; color: var(--text); font-size: 14px; }
+    .form .check input { width: 18px; height: 18px; }
+    .form .two { display: grid; grid-template-columns: repeat(2, 1fr); gap: 0 10px; }
+    .dirty { margin-bottom: 8px; color: var(--amber); font-size: 13px; }
     .banner { padding: 10px 12px; margin-bottom: 10px; border-radius: 8px; background: #fff4e0; color: #7a4e0c; font-size: 13px; }
     .gate { max-width: 380px; margin: 40px auto; }
     .gate label { display: block; margin-bottom: 12px; color: var(--muted); font-size: 13px; }
@@ -80,7 +87,15 @@
     const num = v => v == null ? '-' : String(+Number(v).toFixed(2));
     const kNum = v => { const n = Number(v || 0); return Math.abs(n) >= 1000 ? +(n / 1000).toFixed(3) + 'K' : String(+n.toFixed(2)); };
     const modeText = m => ({ ReadOnly: '只读', Simulation: '模拟', Live: '真实' }[m] || m || '-');
-    const actionText = { start: '启动监控', stop: '停止监控', 'pause-orders': '暂停自动下单', 'resume-orders': '恢复自动下单', reconcile: '订单对账' };
+    const actionText = { start: '启动监控', stop: '停止监控', 'pause-orders': '暂停自动下单', 'resume-orders': '恢复自动下单', reconcile: '订单对账',
+      'save-settings': '保存设置', 'reset-start': '重置状态并启动' };
+    const patternOptions = [['Streak', '连续同色（顺势）'], ['SingleAlternation', '单跳 6 口'], ['DoubleAlternation', '二排 6 口'],
+      ['TripleAlternation', '三排 9 口'], ['OneTwoAlternation', '一拖二 6 口'], ['OneThreeAlternation', '一拖三 8 口']];
+    const triggerOptions = [['Both', '庄和闲'], ['BankerOnly', '仅庄'], ['PlayerOnly', '仅闲']];
+    const directionOptions = [['Opposite', '反向'], ['Follow', '顺向']];
+    const modeOptions = [['ReadOnly', '只读'], ['Simulation', '模拟'], ['Live', '真实']];
+    // 设置表单单独放在一个固定节点里，每 2 秒刷新时不重建，避免打字时输入框失去焦点、键盘收起。
+    let settingsKey = '', settingsDirty = false;
     const statusText = { pending: '等待设备领取', running: '执行中', ok: '成功', failed: '失败' };
     let view = 'list', current = null, timer = null, busy = false, machines = [];
 
@@ -180,7 +195,8 @@
       view = 'machine'; current = machine;
       $('back').hidden = false; $('logout').hidden = true;
       $('title').textContent = machine.note || machine.name;
-      $('app').innerHTML = '<div class="card muted">正在连接设备…</div>';
+      settingsKey = ''; settingsDirty = false;
+      $('app').innerHTML = '<div id="mTop"><div class="card muted">正在连接设备…</div></div><div id="mSettings"></div><div id="mRest"></div>';
       refreshMachine();
     }
 
@@ -201,7 +217,7 @@
       if (!data.connected) { renderReadonly(data); return; }
       let html = '';
       if (!fresh) html += '<div class="banner">正在等待设备上传实时数据…</div>';
-      if (!s) { $('app').innerHTML = html + '<div class="card muted">暂无实时数据。</div>' + renderCommands(data.commands); return; }
+      if (!s) { paint(html + '<div class="card muted">暂无实时数据。</div>', renderCommands(data.commands)); renderSettings(null, false); return; }
 
       html += `<div class="card"><div class="row"><span class="dot ${s.running ? 'on' : ''}"></span>
           <span class="grow name">${esc(s.status)}</span>
@@ -219,7 +235,7 @@
           <button class="primary" data-act="start" ${can && !s.running ? '' : 'disabled'}>启动监控</button>
           <button class="danger" data-act="stop" ${can && s.running ? '' : 'disabled'}>停止监控</button>
           <button data-act="${s.ordersPaused ? 'resume-orders' : 'pause-orders'}" ${can && s.running && live ? '' : 'disabled'}>${s.ordersPaused ? '恢复自动下单' : '暂停自动下单'}</button>
-        </div><div class="muted" style="margin-top:8px">远程启动使用电脑上已保存的设置；真实模式启动后自动下单默认暂停，需要再点“恢复自动下单”。</div></div>`;
+        </div><div class="muted" style="margin-top:8px">“启动监控”使用电脑上已保存的设置；真实模式启动后自动下单默认暂停，需要再点“恢复自动下单”。${s.settings ? '' : '<br>电脑上的工具更新到 1.7.6 及以上后，可以在手机上修改设置。'}</div></div>`;
 
       const orders = s.reconciliationOrders || [];
       if (orders.length) html += `<div class="card"><h2>待对账订单（${orders.length}）</h2>${orders.map((o, i) => `<div class="order">
@@ -228,7 +244,8 @@
           <div class="actions"><button data-order="${i}" data-res="ConfirmedNotPlaced" ${can ? '' : 'disabled'}>确认未下注</button>
             <button data-order="${i}" data-res="ConfirmedSettled" ${can ? '' : 'disabled'}>确认已结算</button></div></div>`).join('')}</div>`;
 
-      html += renderCommands(data.commands);
+      const top = html;
+      html = renderCommands(data.commands);
 
       const tables = s.tables || [];
       html += `<div class="card"><h2>桌台（${tables.length}，追注 ${tables.filter(t => t.chase !== '-').length}）</h2>
@@ -239,9 +256,8 @@
 
       const logs = $('logs');
       const atBottom = !logs || logs.scrollHeight - logs.scrollTop - logs.clientHeight < 28;
-      const scrollY = window.scrollY;
-      $('app').innerHTML = html;
-      window.scrollTo(0, scrollY);
+      paint(top, html);
+      renderSettings(s, can);
       if (atBottom && $('logs')) $('logs').scrollTop = $('logs').scrollHeight;
       else if ($('logs') && logs) $('logs').scrollTop = logs.scrollTop;
 
@@ -262,7 +278,8 @@
         ? (old ? `该电脑的工具是 v${esc(m.version || '?')}，更新到 1.6.6 及以上后才能实时查看和远程控制。下面是每分钟上报一次的数据，仅供查看。`
                : '正在连接设备的远程通道…下面是每分钟上报一次的数据。')
         : `设备离线，最后上报 ${esc(fmtTime(m.lastSeen))}。下面是最后一次收到的数据。`}</div>`;
-      if (!m.telemetry) { $('app').innerHTML = html + '<div class="card muted">暂无数据。</div>' + renderCommands(data.commands); return; }
+      renderSettings(null, false);
+      if (!m.telemetry) { paint(html + '<div class="card muted">暂无数据。</div>', renderCommands(data.commands)); return; }
       const live = t.mode === 'Live';
       html += `<div class="card"><div class="row"><span class="dot ${on ? (t.running ? 'on' : 'warn') : ''}"></span>
           <span class="grow name">${esc(t.status || '-')}</span>
@@ -279,9 +296,7 @@
       html += `<div class="card"><h2>桌台（${t.tables ?? 0}，追注 ${t.chasing ?? chases.length}）</h2>
         ${chases.length ? chases.map(c => tableRow(c.name, '', 0, c.latestRun, c.chase)).join('')
           : '<div class="muted">没有追注中的桌台</div>'}</div>`;
-      const scrollY = window.scrollY;
-      $('app').innerHTML = html;
-      window.scrollTo(0, scrollY);
+      paint(html, '');
     }
 
     function versionAtLeast(version, target) {
@@ -291,6 +306,103 @@
         if (x !== b[i]) return x > b[i];
       }
       return true;
+    }
+
+    function paint(top, rest) {
+      const scrollY = window.scrollY;
+      if ($('mTop')) $('mTop').innerHTML = top;
+      if ($('mRest')) $('mRest').innerHTML = rest;
+      window.scrollTo(0, scrollY);
+    }
+
+    const options = (list, value) => list.map(([v, t]) => `<option value="${v}" ${v === value ? 'selected' : ''}>${t}</option>`).join('');
+
+    function renderSettings(s, can) {
+      const host = $('mSettings');
+      if (!host) return;
+      const st = s?.settings;
+      if (!st) { host.innerHTML = ''; settingsKey = ''; settingsDirty = false; return; }
+      if (s.running) settingsDirty = false;
+      const key = JSON.stringify([st, s.running, can]);
+      if (settingsDirty) {
+        host.querySelectorAll('[data-set]').forEach(el => el.disabled = !can);
+        return;
+      }
+      if (key === settingsKey) return;
+      settingsKey = key;
+      if (s.running) {
+        host.innerHTML = `<div class="card"><h2>设置</h2>
+          <div class="muted" style="line-height:1.7">模式：${esc(modeText(st.mode))}<br>${esc(s.strategy || '')}<br>
+            每日上限 ${num(st.dailyStakeLimit)} · 在途上限 ${num(st.maxReservedStake)} · 安全余量 ${num(st.minimumSeconds)} 秒</div>
+          <div class="muted" style="margin-top:8px">监控运行中不能修改设置。需要修改时先“停止监控”。</div></div>`;
+        return;
+      }
+      const dis = can ? '' : 'disabled';
+      host.innerHTML = `<div class="card"><h2>设置</h2><div class="form" id="settingsForm">
+          <label>模式<select name="mode">${options(modeOptions, st.mode)}</select></label>
+          <label>识别模式（可多选）<div class="checks">${patternOptions.map(([v, t]) =>
+            `<label class="check"><input type="checkbox" name="patterns" value="${v}" ${st.patterns.includes(v) ? 'checked' : ''}>${t}</label>`).join('')}</div></label>
+          <div class="two"><label>触发走势<select name="triggerSide">${options(triggerOptions, st.triggerSide)}</select></label>
+            <label>方向<select name="direction">${options(directionOptions, st.direction)}</select></label></div>
+          <div class="two"><label>连续次数<input name="streakLength" type="number" inputmode="numeric" min="2" max="20" value="${esc(st.streakLength)}"></label>
+            <label>安全余量（秒）<input name="minimumSeconds" type="number" inputmode="numeric" min="1" max="60" value="${esc(st.minimumSeconds)}"></label></div>
+          <label>金额序列（逗号分隔）<input name="stakes" inputmode="decimal" value="${esc(st.stakes)}"></label>
+          <div class="two"><label>每日上限<input name="dailyStakeLimit" type="number" inputmode="numeric" min="0" step="1" value="${esc(st.dailyStakeLimit)}"></label>
+            <label>在途上限<input name="maxReservedStake" type="number" inputmode="numeric" min="0" step="1" value="${esc(st.maxReservedStake)}"></label></div>
+          <label class="check"><input type="checkbox" name="playAcceptedSound" ${st.playAcceptedSound ? 'checked' : ''}>下注受理提示音</label>
+        </div>
+        <div class="dirty" id="settingsDirty" hidden>有未保存的修改</div>
+        <div class="actions">
+          <button data-set="save" ${dis}>保存设置</button>
+          <button class="primary" data-set="start" ${dis}>保存并启动</button>
+          <button data-set="revert" ${dis}>撤销修改</button>
+          <button class="danger" data-set="reset" ${dis}>重置状态并启动</button>
+        </div>
+        <div class="muted" style="margin-top:8px">连续同色固定顺势，不受“方向”影响。“重置状态并启动”会清空桌台、追注、未完成订单和当日累计金额，只在需要从头开始时使用。</div></div>`;
+      const form = $('settingsForm');
+      form.addEventListener('input', markDirty);
+      form.addEventListener('change', markDirty);
+      host.querySelector('[data-set="save"]').onclick = () => submitSettings('save-settings');
+      host.querySelector('[data-set="start"]').onclick = () => submitSettings('start');
+      host.querySelector('[data-set="reset"]').onclick = () => submitSettings('reset-start');
+      host.querySelector('[data-set="revert"]').onclick = () => { settingsDirty = false; settingsKey = ''; refreshMachine(); };
+    }
+
+    function markDirty() {
+      settingsDirty = true;
+      if ($('settingsDirty')) $('settingsDirty').hidden = false;
+    }
+
+    function readSettings() {
+      const form = $('settingsForm');
+      const value = name => form.querySelector(`[name="${name}"]`).value.trim();
+      const number = name => {
+        const text = value(name);
+        if (text === '' || !Number.isFinite(Number(text))) throw new Error('请填写有效的数字。');
+        return Number(text);
+      };
+      const patterns = Array.from(form.querySelectorAll('[name="patterns"]:checked'), el => el.value);
+      if (!patterns.length) throw new Error('请至少选择一种识别模式。');
+      if (!value('stakes')) throw new Error('请填写金额序列。');
+      return {
+        mode: value('mode'), patterns, triggerSide: value('triggerSide'), direction: value('direction'),
+        streakLength: number('streakLength'), minimumSeconds: number('minimumSeconds'), stakes: value('stakes'),
+        dailyStakeLimit: number('dailyStakeLimit'), maxReservedStake: number('maxReservedStake'),
+        playAcceptedSound: form.querySelector('[name="playAcceptedSound"]').checked
+      };
+    }
+
+    async function submitSettings(action) {
+      let settings;
+      try { settings = readSettings(); } catch (error) { notify(error.message, true); return; }
+      const summary = `模式：${modeText(settings.mode)}\n识别：${settings.patterns.map(p => patternOptions.find(o => o[0] === p)[1]).join('、')}\n`
+        + `金额：${settings.stakes}\n每日上限：${settings.dailyStakeLimit}　在途上限：${settings.maxReservedStake}`;
+      const question = action === 'reset-start'
+        ? '重置状态并启动会清空上次保存的桌台、追注、未完成订单、当日累计金额和防重复状态，然后按网页最新数据重新判断。\n\n'
+          + '如果网站仍有未完成订单，重置后可能造成重复下注。请先核对网站订单记录。\n\n' + summary + '\n\n确认重置状态并启动？'
+        : (settings.mode === 'Live' ? '真实模式会按这些设置自动提交订单。\n\n' : '') + summary
+          + (action === 'start' ? '\n\n保存设置并在电脑上启动监控？' : '\n\n保存这些设置？');
+      if (await send(action, { settings }, settings.mode === 'Live', question)) settingsDirty = false;
     }
 
     const tableStateText = { A: '可下注', D: '停止下注', S: '洗牌', R: '结算', RP: '维护' };
@@ -325,12 +437,13 @@
       const prompt = question || (action === 'resume-orders' && live ? '恢复真实自动下单？将使用真实资金下注。'
         : action === 'start' ? '在电脑上启动监控（会打开专用 Chrome）？'
         : action === 'stop' ? '停止监控？' : actionText[action] + '？');
-      if (!confirm(prompt)) return;
+      if (!confirm(prompt)) return false;
       busy = true;
       try {
         await api('command', { machineId: machine.machineId, action, ...extra });
-        notify('指令已发送：' + actionText[action]);
-      } catch (error) { notify(error.message, true); }
+        notify('指令已发送：' + (action === 'start' && extra.settings ? '保存设置并启动' : actionText[action]));
+        return true;
+      } catch (error) { notify(error.message, true); return false; }
       finally { busy = false; if (view === 'machine') refreshMachine(); }
     }
 

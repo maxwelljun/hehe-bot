@@ -288,13 +288,23 @@ mobile.MapPost("/command", (HttpContext context, MobileCommandRequest request) =
     if (action == "reconcile" && (string.IsNullOrEmpty(request.OrderKey)
         || request.Resolution is not ("ConfirmedNotPlaced" or "ConfirmedSettled")))
         return Results.Json(new { error = "对账参数无效。" }, statusCode: 400);
+    // 设置只做格式检查，具体取值由电脑上的工具校验（与电脑上保存设置的规则完全一致）。
+    JsonElement? settings = null;
+    if (action is "start" or "save-settings" or "reset-start" && request.Settings is { ValueKind: not JsonValueKind.Null } given)
+    {
+        if (given.ValueKind != JsonValueKind.Object || given.GetRawText().Length > 4096)
+            return Results.Json(new { error = "设置参数无效。" }, statusCode: 400);
+        settings = given.Clone();
+    }
+    if (action == "save-settings" && settings is null) return Results.Json(new { error = "设置参数无效。" }, statusCode: 400);
     if (!remote.IsClientConnected(machineId))
         return Results.Json(new { error = "设备不在线，或工具版本不支持远程控制。" }, statusCode: 409);
     var command = new RemoteCommand(Convert.ToHexString(RandomNumberGenerator.GetBytes(8)), action,
-        action == "reconcile" ? request.OrderKey : null, action == "reconcile" ? request.Resolution : null);
+        action == "reconcile" ? request.OrderKey : null, action == "reconcile" ? request.Resolution : null, settings);
     RemoteCommandView view = remote.Enqueue(machineId, command);
     db.AddEvent("remote-command", username, machineId, ClientIp(context),
-        action + (command.OrderKey is null ? "" : $" {command.OrderKey} {command.Resolution}"));
+        action + (command.OrderKey is null ? "" : $" {command.OrderKey} {command.Resolution}")
+        + (settings is { } detail ? " " + detail.GetRawText() : ""));
     return Results.Json(view);
 });
 

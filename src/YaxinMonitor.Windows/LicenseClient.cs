@@ -13,17 +13,80 @@ namespace YaxinMonitor.Windows;
 internal sealed record LicenseLoginResult(bool Success, string Message);
 
 /// <summary>手机经授权服务器转发来的远程指令。</summary>
-internal sealed record RemoteCommand(string Id, string Action, string? OrderKey, string? Resolution)
+internal sealed record RemoteCommand(string Id, string Action, string? OrderKey, string? Resolution, SettingsRequest? Settings = null)
 {
     public string ActionText => Action switch
     {
-        "start" => "启动监控",
+        "start" => Settings is null ? "启动监控" : "保存设置并启动",
+        "save-settings" => "保存设置",
+        "reset-start" => "重置状态并启动",
         "stop" => "停止监控",
         "pause-orders" => "暂停自动下单",
         "resume-orders" => "恢复自动下单",
         "reconcile" => "订单对账",
         _ => Action
     };
+}
+
+/// <summary>工具设置（Mac 网页和手机远程共用的格式），金额序列用逗号分隔。</summary>
+internal sealed record SettingsRequest
+{
+    public string Mode { get; init; } = "ReadOnly";
+    public decimal DailyStakeLimit { get; init; }
+    public decimal MaxReservedStake { get; init; }
+    public int MinimumSeconds { get; init; } = 8;
+    public bool PlayAcceptedSound { get; init; } = true;
+    public string[] Patterns { get; init; } = ["Streak"];
+    public string TriggerSide { get; init; } = "Both";
+    public int StreakLength { get; init; } = 6;
+    public string Direction { get; init; } = "Opposite";
+    public string Stakes { get; init; } = "10,20,40";
+
+    public static SettingsRequest From(YaxinSettings settings) => new()
+    {
+        Mode = settings.Mode.ToString(),
+        DailyStakeLimit = settings.DailyStakeLimit,
+        MaxReservedStake = settings.MaxReservedStake,
+        MinimumSeconds = settings.MinimumRemainingMilliseconds / 1000,
+        PlayAcceptedSound = settings.PlayAcceptedSound,
+        Patterns = settings.Strategy.Patterns.Select(pattern => pattern.ToString()).ToArray(),
+        TriggerSide = settings.Strategy.TriggerSide.ToString(),
+        StreakLength = settings.Strategy.StreakLength,
+        Direction = settings.Strategy.Direction.ToString(),
+        Stakes = string.Join(",", settings.Strategy.Stakes.Select(value => value.ToString("0")))
+    };
+
+    public YaxinSettings ToSettings(YaxinSettings current)
+    {
+        if (!Enum.TryParse(Mode, out MonitorMode mode) || !Enum.IsDefined(mode)) throw new ArgumentException("运行模式无效。");
+        StrategyPattern[] patterns = (Patterns ?? [])
+            .Select(value => Enum.TryParse(value, out StrategyPattern pattern) && Enum.IsDefined(pattern)
+                ? pattern : throw new ArgumentException("识别模式无效。"))
+            .ToArray();
+        if (!Enum.TryParse(TriggerSide, out StrategyTriggerSide triggerSide)) throw new ArgumentException("触发走势无效。");
+        if (!Enum.TryParse(Direction, out StrategyDirection direction)) throw new ArgumentException("下注方向无效。");
+        decimal[] stakes = (Stakes ?? "").Split([',', '，', ';', '；', ' '], StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
+            .Select(value => decimal.TryParse(value, out decimal amount) ? amount : throw new ArgumentException($"无法识别金额：{value}"))
+            .ToArray();
+        var settings = current with
+        {
+            Mode = mode,
+            DailyStakeLimit = DailyStakeLimit,
+            MaxReservedStake = MaxReservedStake,
+            MinimumRemainingMilliseconds = checked(MinimumSeconds * 1000),
+            PlayAcceptedSound = PlayAcceptedSound,
+            Strategy = new StrategySettings
+            {
+                Patterns = patterns,
+                TriggerSide = triggerSide,
+                StreakLength = StreakLength,
+                Direction = direction,
+                Stakes = stakes
+            }
+        };
+        settings.Validate();
+        return settings;
+    }
 }
 
 /// <summary>
@@ -394,6 +457,8 @@ internal sealed class LicenseClient : IAsyncDisposable
             strategy = settings?.Strategy.Summary,
             dailyStakeLimit = settings?.DailyStakeLimit,
             maxReservedStake = settings?.MaxReservedStake,
+            // 1.7.6 起手机可以修改设置；旧版本快照里没有这个字段，手机端据此隐藏设置表单。
+            settings = settings is null ? null : SettingsRequest.From(settings),
             tables = running ? snapshot?.Tables.Take(120).ToArray() : Array.Empty<TableViewState>(),
             reconciliationOrders = (service?.GetReconciliationOrders() ?? []).Select(order => new
             {

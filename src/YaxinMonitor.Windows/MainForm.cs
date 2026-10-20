@@ -73,12 +73,7 @@ internal sealed class MainForm : Form
             MonitorMode.Live => "真实",
             _ => args.ListItem?.ToString()
         };
-        _mode.SelectedItem = settings.Mode;
-        foreach (var (pattern, box) in _patterns)
-        {
-            box.Checked = settings.Strategy.Patterns.Contains(pattern);
-            box.Margin = new Padding(6, 5, 0, 0);
-        }
+        foreach (var (_, box) in _patterns) box.Margin = new Padding(6, 5, 0, 0);
         _triggerSide.Items.AddRange(Enum.GetValues<StrategyTriggerSide>().Cast<object>().ToArray());
         _triggerSide.Format += (_, args) => args.Value = args.ListItem switch
         {
@@ -87,9 +82,7 @@ internal sealed class MainForm : Form
             StrategyTriggerSide.PlayerOnly => "仅闲",
             _ => args.ListItem?.ToString()
         };
-        _triggerSide.SelectedItem = settings.Strategy.TriggerSide;
         _streakLength.Minimum = 2;
-        _streakLength.Value = settings.Strategy.StreakLength;
         _direction.Items.AddRange(Enum.GetValues<StrategyDirection>().Cast<object>().ToArray());
         _direction.Format += (_, args) => args.Value = args.ListItem switch
         {
@@ -97,13 +90,8 @@ internal sealed class MainForm : Form
             StrategyDirection.Follow => "顺向",
             _ => args.ListItem?.ToString()
         };
-        _direction.SelectedItem = settings.Strategy.Direction;
-        _stakes.Text = string.Join(",", settings.Strategy.Stakes.Select(value => value.ToString("0")));
-        _dailyLimit.Value = Clamp(settings.DailyStakeLimit, _dailyLimit.Maximum);
-        _reservedLimit.Value = Clamp(settings.MaxReservedStake, _reservedLimit.Maximum);
         _minimumSeconds.Minimum = 1;
-        _minimumSeconds.Value = Math.Clamp(settings.MinimumRemainingMilliseconds / 1000, 1, 60);
-        _playSound.Checked = settings.PlayAcceptedSound;
+        ShowSettings(settings);
 
         ConfigureGrid();
         Controls.Add(BuildLayout());
@@ -352,6 +340,20 @@ internal sealed class MainForm : Form
         _tables.Columns.Add("remaining", "剩余秒");
     }
 
+    private void ShowSettings(YaxinSettings settings)
+    {
+        _mode.SelectedItem = settings.Mode;
+        foreach (var (pattern, box) in _patterns) box.Checked = settings.Strategy.Patterns.Contains(pattern);
+        _triggerSide.SelectedItem = settings.Strategy.TriggerSide;
+        _streakLength.Value = Math.Clamp(settings.Strategy.StreakLength, (int)_streakLength.Minimum, (int)_streakLength.Maximum);
+        _direction.SelectedItem = settings.Strategy.Direction;
+        _stakes.Text = string.Join(",", settings.Strategy.Stakes.Select(value => value.ToString("0")));
+        _dailyLimit.Value = Clamp(settings.DailyStakeLimit, _dailyLimit.Maximum);
+        _reservedLimit.Value = Clamp(settings.MaxReservedStake, _reservedLimit.Maximum);
+        _minimumSeconds.Value = Math.Clamp(settings.MinimumRemainingMilliseconds / 1000, 1, 60);
+        _playSound.Checked = settings.PlayAcceptedSound;
+    }
+
     private async void StartClicked(object? sender, EventArgs args)
     {
         try
@@ -435,11 +437,31 @@ internal sealed class MainForm : Form
         {
             switch (command.Action)
             {
+                case "save-settings":
                 case "start":
-                    if (_service.IsRunning) return "监控已在运行。";
-                    if (_updating) throw new InvalidOperationException("电脑上正在更新程序，暂不能启动监控。");
-                    StartService("手机远程启动：使用已保存的设置启动专用 Chrome 和监控服务...");
-                    return "已启动，等待网站连接。";
+                case "reset-start":
+                {
+                    if (_service.IsRunning)
+                    {
+                        if (command.Action == "start" && command.Settings is null) return "监控已在运行。";
+                        throw new InvalidOperationException("请先停止监控再修改设置。");
+                    }
+                    if (_updating) throw new InvalidOperationException("电脑上正在更新程序，暂不能修改设置或启动监控。");
+                    YaxinSettings settings = command.Settings?.ToSettings(_currentSettings) ?? _currentSettings;
+                    if (command.Action == "reset-start") _service.ResetRuntimeState(settings);
+                    else if (command.Settings is not null) _service.UpdateSettings(settings);
+                    if (command.Settings is not null || command.Action == "reset-start")
+                    {
+                        _store.SaveSettings(settings);
+                        _currentSettings = settings;
+                        ShowSettings(settings);
+                        AddLog("手机远程保存设置：" + settings.Strategy.Summary + "。");
+                    }
+                    if (command.Action == "save-settings") return "设置已保存。";
+                    StartService(command.Action == "reset-start" ? "手机远程重置状态并启动专用 Chrome 和监控服务..."
+                        : "手机远程启动：启动专用 Chrome 和监控服务...");
+                    return command.Action == "reset-start" ? "已重置状态并启动，等待网站连接。" : "已启动，等待网站连接。";
+                }
                 case "stop":
                     if (!_service.IsRunning) return "监控未运行。";
                     _stop.Enabled = false;
