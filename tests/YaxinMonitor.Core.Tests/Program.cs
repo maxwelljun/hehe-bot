@@ -546,21 +546,22 @@ var tests = new (string Name, Action Run)[]
         engine.MarkUnknown(bet.OrderKey, Now());
         Equal(10m, engine.UndeductedStake);
     }),
-    ("Four player runs trigger a player bet after the first banker", () =>
+    ("Four player runs bet player when the fifth run starts", () =>
     {
-        // 庄闲闲庄闲闲闲庄庄闲闲闲庄庄庄闲闲庄：4 段闲连之后出现庄，买闲 100。
-        int[] example = [1, 2, 2, 1, 2, 2, 2, 1, 1, 2, 2, 2, 1, 1, 1, 2, 2, 1];
+        // 庄闲闲 庄 闲闲闲 庄庄 闲闲闲 庄庄庄 闲闲 庄 闲：4 段闲连、一段庄之后出现第一口闲，买闲 100（预估第 5 段连）。
+        int[] example = [1, 2, 2, 1, 2, 2, 2, 1, 1, 2, 2, 2, 1, 1, 1, 2, 2, 1, 2];
         var (engine, snapshot) = Ready(example, Patterns(StrategyPattern.PlayerRuns));
         BetCandidate bet = Candidate(engine.Observe(snapshot, Now()));
         Equal(BetSide.Player, bet.Side); Equal(100m, bet.Amount); Equal(1, bet.Attempt);
         Equal(StrategyPattern.PlayerRuns, engine.State.Tables[1].ActiveChase!.Pattern);
         foreach (int[] history in new int[][]
         {
-            example[..^1],                                  // 第 4 段连还没结束
-            [.. example, 1],                                // 第二口庄，已过触发时机
-            [1, 2, 2, 1, 2, 2, 2, 1, 1, 2, 2, 2, 1, 1, 1, 2, 1],   // 第 4 段只有 1 口闲（单跳）
-            [2, 2, 1, 2, 1, 2, 2, 2, 1, 2, 2, 1],           // 中间有单口闲打断，只剩 2 段连
-            [2, 2, 1, 2, 2, 1, 2, 2, 1]                     // 只有 3 段连
+            example[..^1],                                  // 庄段还没结束
+            example[..^2],                                  // 第 4 段连刚结束
+            [.. example, 2],                                // 已经第二口闲，过了触发时机
+            [1, 2, 2, 1, 2, 2, 2, 1, 1, 2, 2, 2, 1, 1, 1, 2, 1, 2],   // 第 4 段只有 1 口闲（单跳）
+            [2, 2, 1, 2, 1, 2, 2, 2, 1, 2, 2, 1, 2],        // 中间有单口闲打断，只剩 2 段连
+            [2, 2, 1, 2, 2, 1, 2, 2, 1, 2]                  // 只有 3 段连
         })
         {
             var (other, otherSnapshot) = Ready(history, Patterns(StrategyPattern.PlayerRuns));
@@ -574,7 +575,7 @@ var tests = new (string Name, Action Run)[]
         {
             Patterns = [StrategyPattern.PlayerRuns], TriggerSide = StrategyTriggerSide.PlayerOnly, Direction = StrategyDirection.Follow
         };
-        var (filtered, filteredSnapshot) = Ready([2, 3, 2, 1, 2, 2, 1, 2, 2, 3, 1, 2, 2, 1], strategy);
+        var (filtered, filteredSnapshot) = Ready([2, 3, 2, 1, 2, 2, 1, 2, 2, 3, 1, 2, 2, 1, 1, 3, 2], strategy);
         Equal(BetSide.Player, Candidate(filtered.Observe(filteredSnapshot, Now())).Side);
         int P(int[] h) => PatternDetector.Progress(PatternDetector.RecentRuns(h), StrategyPattern.PlayerRuns);
         Equal(0, P([1, 2]));
@@ -582,12 +583,13 @@ var tests = new (string Name, Action Run)[]
         Equal(1, P([2, 2, 1]));
         Equal(1, P([2, 2, 1, 2]));
         Equal(2, P([2, 2, 1, 2, 2]));
+        Equal(4, P(example[..^1]));
         Equal(4, P(example));
         Equal(4, PatternDetector.RequiredHands(StrategyPattern.PlayerRuns, 6));
     }),
     ("Four player runs chase 100 300 700 1500 on player and stop", () =>
     {
-        int[] example = [2, 2, 1, 2, 2, 1, 2, 2, 1, 2, 2, 1];
+        int[] example = [2, 2, 1, 2, 2, 1, 2, 2, 1, 2, 2, 1, 2];
         var (engine, snapshot) = Ready(example, Patterns(StrategyPattern.PlayerRuns));
         decimal[] expected = [100m, 300m, 700m, 1500m];
         for (int attempt = 0; attempt < expected.Length; attempt++)
@@ -612,8 +614,15 @@ var tests = new (string Name, Action Run)[]
         BetCandidate second = SubmitAndAccept(engine, Candidate(engine.Observe(snapshot, Now().AddMinutes(1))));
         Equal(300m, second.Amount);
         snapshot = snapshot with { GameSeq = snapshot.GameSeq + 1, History = [.. snapshot.History, 2] };
-        True(engine.Observe(snapshot, Now().AddMinutes(2)).OfType<ChaseCompletedEvent>().Single().Won);
+        var events = engine.Observe(snapshot, Now().AddMinutes(2));
+        True(events.OfType<ChaseCompletedEvent>().Single().Won);
         True(engine.State.Tables[1].ActiveChase is null);
+        // 中奖后第 5 段连成立，之后庄段结束再出闲属于同一条链，不重复触发。
+        foreach (int hand in new[] { 1, 2 })
+        {
+            snapshot = snapshot with { GameSeq = snapshot.GameSeq + 1, History = [.. snapshot.History, hand] };
+            False(engine.Observe(snapshot, Now().AddMinutes(3)).OfType<SignalEvent>().Any());
+        }
     }),
     ("Four player runs use their own stakes and are part of the strategy id", () =>
     {

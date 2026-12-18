@@ -24,8 +24,9 @@ public enum StrategyPattern
     // 一拖二：庄闲闲庄闲闲（6 口），一拖三：庄闲闲闲庄闲闲闲（8 口）；庄闲互换同样有效。
     OneTwoAlternation,
     OneThreeAlternation,
-    // 四连闲：连续 4 段“连”（2 口及以上的闲），中间的庄段长度不限，第 4 段连之后出现庄时触发，固定买闲。
-    // 例如 庄闲闲庄闲闲闲庄庄闲闲闲庄庄庄闲闲庄。单个闲（单跳）会打断连。
+    // 四连闲：连续 4 段“连”（2 口及以上的闲），中间的庄段长度不限；之后庄段结束、出现第一口闲时触发，
+    // 预估这口闲会形成第 5 段连，固定买闲。例如 庄闲闲庄闲闲闲庄庄闲闲闲庄庄庄闲闲庄闲 → 买闲。
+    // 单个闲（单跳）会打断连。
     PlayerRuns
 }
 
@@ -327,10 +328,11 @@ public static class PatternDetector
         if (pattern == StrategyPattern.Streak) return runs[0].Count == streakLength ? runs[0] : null;
         if (pattern == StrategyPattern.PlayerRuns)
         {
-            // 第 4 段连之后刚出现的第一口庄触发；锚定整条链最老的那段连，链继续延长时不重复触发。
-            if (runs[0].Side != BaccaratOutcome.Banker || runs[0].Count != 1) return null;
-            int runChain = PlayerRunChain(runs, 1);
-            return runChain >= PlayerRunCount ? runs[2 * runChain - 1] : null;
+            // 4 段连、再一段庄之后刚出现第一口闲时触发（runs[0] 是这口闲，runs[1] 是庄段，runs[2] 起是闲连）。
+            // 锚定整条链最老的那段连，链继续延长时不重复触发。
+            if (runs.Count < 2 || runs[0].Side != BaccaratOutcome.Player || runs[0].Count != 1) return null;
+            int runChain = PlayerRunChain(runs, 2);
+            return runChain >= PlayerRunCount ? runs[2 * runChain] : null;
         }
         if (LongSide(pattern) is int length)
         {
