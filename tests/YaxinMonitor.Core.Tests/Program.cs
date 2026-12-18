@@ -635,6 +635,26 @@ var tests = new (string Name, Action Run)[]
             False(engine.Observe(snapshot, Now().AddMinutes(3)).OfType<SignalEvent>().Any());
         }
     }),
+    ("Four player runs trigger only once per shoe", () =>
+    {
+        int[] chain = [2, 2, 1, 2, 2, 1, 2, 2, 1, 2, 2, 1, 2];
+        var (engine, snapshot) = Ready(chain, Patterns(StrategyPattern.PlayerRuns));
+        SubmitAndAccept(engine, Candidate(engine.Observe(snapshot, Now())));
+        snapshot = snapshot with { GameSeq = snapshot.GameSeq + 1, History = [.. snapshot.History, 2] };
+        True(engine.Observe(snapshot, Now().AddMinutes(1)).OfType<ChaseCompletedEvent>().Single().Won);
+        // 同一靴里单口闲打断后，又形成一条新的 4 段闲连：不再触发。
+        foreach (int hand in (int[])[1, 2, 1, .. chain])
+        {
+            snapshot = snapshot with { GameSeq = snapshot.GameSeq + 1, History = [.. snapshot.History, hand] };
+            var events = engine.Observe(snapshot, Now().AddMinutes(2));
+            False(events.OfType<SignalEvent>().Any());
+            False(events.OfType<BetRequestedEvent>().Any());
+        }
+        True(engine.State.Tables[1].ActiveChase is null);
+        // 换靴后可以再触发一次。
+        snapshot = snapshot with { ShoeSeq = snapshot.ShoeSeq + 1, GameSeq = 20, History = chain };
+        Equal(BetSide.Player, Candidate(engine.Observe(snapshot, Now().AddMinutes(3))).Side);
+    }),
     ("Four player runs use their own stakes and are part of the strategy id", () =>
     {
         var both = new StrategySettings { Patterns = [StrategyPattern.Streak, StrategyPattern.PlayerRuns], Stakes = [100, 200, 400] };

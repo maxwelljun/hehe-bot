@@ -69,6 +69,10 @@ public sealed class StrategyEngine
                 // 四连闲固定买闲，不受“触发走势”限制。
                 if (!StrategySettings.IsFixedSidePattern(pattern) && !_strategy.Matches(lastSide)) continue;
                 if (PatternDetector.Match(runs, pattern, _strategy.StreakLength) is not { } anchor) continue;
+                // 四连闲每张桌每靴只触发一次：已经开过追注的靴不再触发，换靴或洗牌后清空。
+                string? shoeKey = pattern == StrategyPattern.PlayerRuns
+                    ? BuildTaskKey(snapshot, pattern, new ResultRun(BaccaratOutcome.None, 0, -1)) + ":shoe" : null;
+                if (shoeKey is not null && table.LockedTaskKeys.Contains(shoeKey)) continue;
                 string taskKey = BuildTaskKey(snapshot, pattern, anchor);
                 // One chase per table: a pattern seen while the table is busy is consumed, never queued.
                 if (!table.LockedTaskKeys.Add(taskKey) || table.ActiveChase is not null) continue;
@@ -80,6 +84,7 @@ public sealed class StrategyEngine
                     StreakSide = lastSide,
                     BetSide = _strategy.InitialBetSide(pattern, lastSide)
                 };
+                if (shoeKey is not null) table.LockedTaskKeys.Add(shoeKey);
                 events.Add(new SignalEvent(snapshot.TableId,
                     $"{snapshot.TableName} 最新形成{_strategy.PatternText(pattern)}（末口{SideText(lastSide)}），准备买{SideText(table.ActiveChase.BetSide)}。", taskKey));
             }
