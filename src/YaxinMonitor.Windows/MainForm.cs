@@ -16,12 +16,14 @@ internal sealed class MainForm : Form
         (StrategyPattern.DoubleAlternation, new() { Text = "二排", AutoSize = true }),
         (StrategyPattern.TripleAlternation, new() { Text = "三排", AutoSize = true }),
         (StrategyPattern.OneTwoAlternation, new() { Text = "一拖二", AutoSize = true }),
-        (StrategyPattern.OneThreeAlternation, new() { Text = "一拖三", AutoSize = true })
+        (StrategyPattern.OneThreeAlternation, new() { Text = "一拖三", AutoSize = true }),
+        (StrategyPattern.PlayerRuns, new() { Text = "四连闲", AutoSize = true })
     ];
     private readonly ComboBox _triggerSide = new() { DropDownStyle = ComboBoxStyle.DropDownList, Width = 100 };
     private readonly NumericUpDown _streakLength = NumberBox(20);
     private readonly ComboBox _direction = new() { DropDownStyle = ComboBoxStyle.DropDownList, Width = 100 };
     private readonly TextBox _stakes = new() { Width = 150 };
+    private readonly TextBox _playerRunStakes = new() { Width = 150 };
     private readonly NumericUpDown _dailyLimit = NumberBox(1_000_000);
     private readonly NumericUpDown _reservedLimit = NumberBox(1_000_000);
     private readonly NumericUpDown _minimumSeconds = NumberBox(60);
@@ -264,6 +266,7 @@ internal sealed class MainForm : Form
             LabelFor("连续次数"), _streakLength,
             LabelFor("方向"), _direction,
             LabelFor("金额序列"), _stakes,
+            LabelFor("四连闲金额"), _playerRunStakes,
             LabelFor("每日上限"), _dailyLimit,
             LabelFor("在途上限"), _reservedLimit,
             LabelFor("安全余量(秒)"), _minimumSeconds,
@@ -312,6 +315,8 @@ internal sealed class MainForm : Form
         _toolTips.SetToolTip(_patterns[3].Box, "最新 9 口三口一换，如庄庄庄闲闲闲庄庄庄。");
         _toolTips.SetToolTip(_patterns[4].Box, "最新 6 口一口两口交替，如庄闲闲庄闲闲，反向时第一档买庄，之后各档买闲。");
         _toolTips.SetToolTip(_patterns[5].Box, "最新 8 口一口三口交替，如庄闲闲闲庄闲闲闲，反向时第一档买庄，之后各档买闲。");
+        _toolTips.SetToolTip(_patterns[6].Box, "连续 4 段闲连（每段 2 口及以上，中间庄段长度不限），之后出现庄时买闲，如庄闲闲庄闲闲闲庄庄闲闲闲庄庄庄闲闲庄。用“四连闲金额”，中则结束，不中加档，不受“方向”“触发走势”影响。");
+        _toolTips.SetToolTip(_playerRunStakes, "四连闲专用金额序列，逗号分隔，默认 100,300,700,1500。");
         _toolTips.SetToolTip(_start, "使用当前设置启动监控，并恢复上次运行状态。");
         _toolTips.SetToolTip(_stop, "停止监控服务。专用 Chrome 不会关闭。");
         _toolTips.SetToolTip(_pause, "只暂停或恢复新的自动订单；监控和已受理订单继续运行。");
@@ -348,6 +353,7 @@ internal sealed class MainForm : Form
         _streakLength.Value = Math.Clamp(settings.Strategy.StreakLength, (int)_streakLength.Minimum, (int)_streakLength.Maximum);
         _direction.SelectedItem = settings.Strategy.Direction;
         _stakes.Text = string.Join(",", settings.Strategy.Stakes.Select(value => value.ToString("0")));
+        _playerRunStakes.Text = string.Join(",", settings.Strategy.PlayerRunStakes.Select(value => value.ToString("0")));
         _dailyLimit.Value = Clamp(settings.DailyStakeLimit, _dailyLimit.Maximum);
         _reservedLimit.Value = Clamp(settings.MaxReservedStake, _reservedLimit.Maximum);
         _minimumSeconds.Value = Math.Clamp(settings.MinimumRemainingMilliseconds / 1000, 1, 60);
@@ -594,6 +600,10 @@ internal sealed class MainForm : Form
         return dialog.ShowDialog(owner) == DialogResult.OK ? result : null;
     }
 
+    private static decimal[] ParseStakes(string text) => text.Split([',', '，', ';', '；', ' '], StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
+        .Select(item => decimal.TryParse(item, out decimal amount) ? amount : throw new ArgumentException($"无法识别金额：{item}"))
+        .ToArray();
+
     private YaxinSettings ReadSettings(bool requireLiveConfirmation)
     {
         MonitorMode mode = _mode.SelectedItem is MonitorMode value ? value : MonitorMode.ReadOnly;
@@ -601,17 +611,16 @@ internal sealed class MainForm : Form
             ? trigger : StrategyTriggerSide.Both;
         StrategyDirection direction = _direction.SelectedItem is StrategyDirection selectedDirection
             ? selectedDirection : StrategyDirection.Opposite;
-        decimal[] stakes = _stakes.Text.Split([',', '，', ';', '；', ' '], StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
-            .Select(text => decimal.TryParse(text, out decimal amount) ? amount
-                : throw new ArgumentException($"无法识别金额：{text}"))
-            .ToArray();
+        decimal[] stakes = ParseStakes(_stakes.Text);
+        decimal[] playerRunStakes = ParseStakes(_playerRunStakes.Text);
         var strategy = new StrategySettings
         {
             Patterns = _patterns.Where(item => item.Box.Checked).Select(item => item.Pattern).ToArray(),
             TriggerSide = triggerSide,
             StreakLength = checked((int)_streakLength.Value),
             Direction = direction,
-            Stakes = stakes
+            Stakes = stakes,
+            PlayerRunStakes = playerRunStakes
         };
         var settings = _currentSettings with
         {
@@ -696,6 +705,7 @@ internal sealed class MainForm : Form
         _streakLength.Enabled = enabled;
         _direction.Enabled = enabled;
         _stakes.Enabled = enabled;
+        _playerRunStakes.Enabled = enabled;
         _dailyLimit.Enabled = enabled;
         _reservedLimit.Enabled = enabled;
         _minimumSeconds.Enabled = enabled;

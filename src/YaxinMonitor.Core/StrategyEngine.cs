@@ -61,12 +61,13 @@ public sealed class StrategyEngine
             && LatestRun.Normalize(snapshot.History[^1]) is BaccaratOutcome.Banker or BaccaratOutcome.Player;
         bool sawNewHistory = snapshot.History.Length > table.LastHistoryCount;
 
-        if (newestResultIsDecisive && runs.Count > 0 && _strategy.Matches(runs[0].Side)
-            && (sawNewHistory || table.LastHistoryCount == 0))
+        if (newestResultIsDecisive && runs.Count > 0 && (sawNewHistory || table.LastHistoryCount == 0))
         {
             BaccaratOutcome lastSide = runs[0].Side;
             foreach (StrategyPattern pattern in _strategy.OrderedPatterns)
             {
+                // 四连闲固定买闲，不受“触发走势”限制。
+                if (!StrategySettings.IsFixedSidePattern(pattern) && !_strategy.Matches(lastSide)) continue;
                 if (PatternDetector.Match(runs, pattern, _strategy.StreakLength) is not { } anchor) continue;
                 string taskKey = BuildTaskKey(snapshot, pattern, anchor);
                 // One chase per table: a pattern seen while the table is busy is consumed, never queued.
@@ -89,7 +90,7 @@ public sealed class StrategyEngine
             && snapshot.RemainingMilliseconds >= MinimumRemainingMilliseconds
             && !chase.AttemptedGameSeqs.Contains(snapshot.GameSeq))
         {
-            decimal amount = _strategy.Stakes[chase.AttemptIndex];
+            decimal amount = _strategy.StakesFor(chase.Pattern)[chase.AttemptIndex];
             string orderKey = BuildOrderKey(snapshot, chase);
             chase.AttemptedGameSeqs.Add(snapshot.GameSeq);
             var candidate = new BetCandidate(orderKey, chase.TaskKey, snapshot.TableId, snapshot.TableName,
@@ -308,10 +309,10 @@ public sealed class StrategyEngine
                 return;
             }
             chase.AttemptIndex++;
-            if (chase.AttemptIndex >= _strategy.Stakes.Length)
+            if (chase.AttemptIndex >= _strategy.StakesFor(chase.Pattern).Length)
             {
                 table.ActiveChase = null;
-                events.Add(new ChaseCompletedEvent(table.TableId, $"{tableName} 连中 {_strategy.Stakes.Length} 档，任务结束。", trendKey, true));
+                events.Add(new ChaseCompletedEvent(table.TableId, $"{tableName} 连中 {_strategy.StakesFor(chase.Pattern).Length} 档，任务结束。", trendKey, true));
             }
             else
             {
@@ -328,11 +329,11 @@ public sealed class StrategyEngine
         }
 
         chase.AttemptIndex++;
-        if (chase.AttemptIndex >= _strategy.Stakes.Length)
+        if (chase.AttemptIndex >= _strategy.StakesFor(chase.Pattern).Length)
         {
             string taskKey = chase.TaskKey;
             table.ActiveChase = null;
-            events.Add(new ChaseCompletedEvent(table.TableId, $"{tableName} {_strategy.Stakes.Length} 档均失败，任务结束。", taskKey, false));
+            events.Add(new ChaseCompletedEvent(table.TableId, $"{tableName} {_strategy.StakesFor(chase.Pattern).Length} 档均失败，任务结束。", taskKey, false));
         }
         else
         {
@@ -468,7 +469,7 @@ public sealed class StrategyEngine
             if (chase is null) continue;
             if (!HasDifferentStrategy(chase))
             {
-                if (chase.AttemptIndex < 0 || chase.AttemptIndex >= _strategy.Stakes.Length
+                if (chase.AttemptIndex < 0 || chase.AttemptIndex >= _strategy.StakesFor(chase.Pattern).Length
                     || !_strategy.Patterns.Contains(chase.Pattern)
                     || chase.BetSide != _strategy.InitialBetSide(chase.Pattern, chase.StreakSide))
                     throw new InvalidDataException("保存的追注任务与当前策略不一致。");

@@ -23,7 +23,10 @@ public enum StrategyPattern
     TripleAlternation,
     // 一拖二：庄闲闲庄闲闲（6 口），一拖三：庄闲闲闲庄闲闲闲（8 口）；庄闲互换同样有效。
     OneTwoAlternation,
-    OneThreeAlternation
+    OneThreeAlternation,
+    // 四连闲：连续 4 段“连”（2 口及以上的闲），中间的庄段长度不限，第 4 段连之后出现庄时触发，固定买闲。
+    // 例如 庄闲闲庄闲闲闲庄庄闲闲闲庄庄庄闲闲庄。单个闲（单跳）会打断连。
+    PlayerRuns
 }
 
 public sealed record StrategySettings
@@ -33,6 +36,8 @@ public sealed record StrategySettings
     public StrategyDirection Direction { get; init; } = StrategyDirection.Opposite;
     public decimal[] Stakes { get; init; } = [.. FixedStrategy.Stakes];
     public StrategyPattern[] Patterns { get; init; } = [StrategyPattern.Streak];
+    /// <summary>四连闲专用的金额序列，与其他模式的“金额序列”分开设置。</summary>
+    public decimal[] PlayerRunStakes { get; init; } = [.. FixedStrategy.PlayerRunStakes];
 
     [JsonIgnore]
     public IEnumerable<StrategyPattern> OrderedPatterns => Patterns.Order();
@@ -49,6 +54,8 @@ public sealed record StrategySettings
             // 连续同色为顺势打法时加后缀，旧版本保存的追注任务不会按其他打法继续。
             // trend2：1.7.5 起单跳恢复为原来的反向追注，只有连续同色顺势。
             string trend = Patterns.Any(IsTrendPattern) ? "-trend2" : "";
+            if (Patterns.Contains(StrategyPattern.PlayerRuns))
+                trend += "-lr" + string.Join('_', PlayerRunStakes.Select(value => value.ToString("0", System.Globalization.CultureInfo.InvariantCulture)));
             if (patterns.Length == 0 && StreakLength == FixedStrategy.StreakLength && TriggerSide == StrategyTriggerSide.Both
                 && Direction == StrategyDirection.Opposite && Stakes.SequenceEqual(FixedStrategy.Stakes))
                 return FixedStrategy.Id + trend;
@@ -65,7 +72,10 @@ public sealed record StrategySettings
         if (Stakes is null || Stakes.Length is < 1 or > 10) throw new ArgumentException("金额序列必须包含 1–10 档。");
         if (Stakes.Any(value => value <= 0 || value > 1_000_000 || decimal.Truncate(value) != value))
             throw new ArgumentException("每档金额必须是 1–1000000 的整数。");
-        if (Patterns is null || Patterns.Length is < 1 or > 6 || Patterns.Any(pattern => !Enum.IsDefined(pattern))
+        if (PlayerRunStakes is null || PlayerRunStakes.Length is < 1 or > 10) throw new ArgumentException("四连闲金额序列必须包含 1–10 档。");
+        if (PlayerRunStakes.Any(value => value <= 0 || value > 1_000_000 || decimal.Truncate(value) != value))
+            throw new ArgumentException("四连闲每档金额必须是 1–1000000 的整数。");
+        if (Patterns is null || Patterns.Length is < 1 or > 7 || Patterns.Any(pattern => !Enum.IsDefined(pattern))
             || Patterns.Distinct().Count() != Patterns.Length)
             throw new ArgumentException("请至少选择一种有效的识别模式，且不要重复选择。");
     }
@@ -84,7 +94,13 @@ public sealed record StrategySettings
     /// </summary>
     public static bool IsTrendPattern(StrategyPattern pattern) => pattern == StrategyPattern.Streak;
 
-    public BetSide InitialBetSide(StrategyPattern pattern, BaccaratOutcome lastSide) => pattern == StrategyPattern.Streak
+    /// <summary>四连闲固定买闲，不受“方向”“触发走势”设置影响，用自己的金额序列。</summary>
+    public static bool IsFixedSidePattern(StrategyPattern pattern) => pattern == StrategyPattern.PlayerRuns;
+
+    public decimal[] StakesFor(StrategyPattern pattern) => IsFixedSidePattern(pattern) ? PlayerRunStakes : Stakes;
+
+    public BetSide InitialBetSide(StrategyPattern pattern, BaccaratOutcome lastSide) => IsFixedSidePattern(pattern) ? BetSide.Player
+        : pattern == StrategyPattern.Streak
         ? lastSide switch
         {
             BaccaratOutcome.Banker => BetSide.Banker,
@@ -106,9 +122,21 @@ public sealed record StrategySettings
     }
 
     [JsonIgnore]
-    public string Summary => $"识别 {string.Join(" + ", OrderedPatterns.Select(PatternText))}，末口{TriggerText(TriggerSide)}时触发，"
-        + (Patterns.All(IsTrendPattern) ? "" : (Patterns.Any(IsTrendPattern) ? "其他模式" : "") + DirectionText(Direction) + "，")
-        + $"金额 {string.Join(" → ", Stakes.Select(value => value.ToString("0")))}";
+    public string Summary
+    {
+        get
+        {
+            StrategyPattern[] others = Patterns.Where(pattern => !IsFixedSidePattern(pattern)).ToArray();
+            string text = $"识别 {string.Join(" + ", OrderedPatterns.Select(PatternText))}";
+            if (others.Length > 0)
+                text += $"，末口{TriggerText(TriggerSide)}时触发，"
+                    + (others.All(IsTrendPattern) ? "" : (others.Any(IsTrendPattern) ? "其他模式" : "") + DirectionText(Direction) + "，")
+                    + $"金额 {string.Join(" → ", Stakes.Select(value => value.ToString("0")))}";
+            if (Patterns.Contains(StrategyPattern.PlayerRuns))
+                text += $"，四连闲买闲 {string.Join(" → ", PlayerRunStakes.Select(value => value.ToString("0")))}";
+            return text;
+        }
+    }
 
     public string PatternText(StrategyPattern pattern) => pattern switch
     {
@@ -118,6 +146,7 @@ public sealed record StrategySettings
         StrategyPattern.TripleAlternation => "三排 9 口",
         StrategyPattern.OneTwoAlternation => "一拖二 6 口",
         StrategyPattern.OneThreeAlternation => "一拖三 8 口",
+        StrategyPattern.PlayerRuns => "四连闲",
         _ => pattern.ToString()
     };
 
@@ -136,6 +165,7 @@ public static class FixedStrategy
     public const string Id = "six-opposite-10-20-40-v1";
     public const int StreakLength = 6;
     public static readonly decimal[] Stakes = [10m, 20m, 40m];
+    public static readonly decimal[] PlayerRunStakes = [100m, 300m, 700m, 1500m];
 
     public static BetSide Opposite(BaccaratOutcome outcome) => outcome switch
     {
@@ -208,6 +238,13 @@ public static class PatternDetector
     public static int Progress(IReadOnlyList<ResultRun> runs, StrategyPattern pattern)
     {
         if (runs.Count == 0) return 0;
+        if (pattern == StrategyPattern.PlayerRuns)
+        {
+            // 已形成的连段数（0–4），正在走的闲只有 1 口时还不算连。
+            int start = runs[0].Side == BaccaratOutcome.Player && runs[0].Count >= 2 ? 0
+                : runs[0].Side == BaccaratOutcome.Player ? 2 : 1;
+            return Math.Min(PlayerRunChain(runs, start), PlayerRunCount);
+        }
         if (LongSide(pattern) is int length)
             return Math.Max(CycleProgress(runs, length, true), CycleProgress(runs, length, false));
         int block = BlockSize(pattern);
@@ -223,8 +260,20 @@ public static class PatternDetector
         StrategyPattern.Streak => streakLength,
         StrategyPattern.TripleAlternation => 9,
         StrategyPattern.OneThreeAlternation => 8,
+        StrategyPattern.PlayerRuns => PlayerRunCount,
         _ => 6
     };
+
+    // 四连闲需要的连段数。Progress/RequiredHands 对这个模式按“段”计数，不按口数。
+    public const int PlayerRunCount = 4;
+
+    // 从 runs[start] 起，每隔一段（中间是庄段）计算连续多少段闲的长度 ≥ 2。
+    private static int PlayerRunChain(IReadOnlyList<ResultRun> runs, int start)
+    {
+        int chain = 0;
+        for (int i = start; i < runs.Count && runs[i].Side == BaccaratOutcome.Player && runs[i].Count >= 2; i += 2) chain++;
+        return chain;
+    }
 
     // 一拖 N 图案中较长那一段的口数；其他模式返回 null。
     private static int? LongSide(StrategyPattern pattern) => pattern switch
@@ -276,6 +325,13 @@ public static class PatternDetector
     {
         if (runs.Count == 0) return null;
         if (pattern == StrategyPattern.Streak) return runs[0].Count == streakLength ? runs[0] : null;
+        if (pattern == StrategyPattern.PlayerRuns)
+        {
+            // 第 4 段连之后刚出现的第一口庄触发；锚定整条链最老的那段连，链继续延长时不重复触发。
+            if (runs[0].Side != BaccaratOutcome.Banker || runs[0].Count != 1) return null;
+            int runChain = PlayerRunChain(runs, 1);
+            return runChain >= PlayerRunCount ? runs[2 * runChain - 1] : null;
+        }
         if (LongSide(pattern) is int length)
         {
             // 最新一段必须正好走完长段；锚定整条交替链最老的单口，图案继续延长时不重复触发。

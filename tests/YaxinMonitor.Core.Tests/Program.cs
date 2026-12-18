@@ -546,6 +546,85 @@ var tests = new (string Name, Action Run)[]
         engine.MarkUnknown(bet.OrderKey, Now());
         Equal(10m, engine.UndeductedStake);
     }),
+    ("Four player runs trigger a player bet after the first banker", () =>
+    {
+        // 庄闲闲庄闲闲闲庄庄闲闲闲庄庄庄闲闲庄：4 段闲连之后出现庄，买闲 100。
+        int[] example = [1, 2, 2, 1, 2, 2, 2, 1, 1, 2, 2, 2, 1, 1, 1, 2, 2, 1];
+        var (engine, snapshot) = Ready(example, Patterns(StrategyPattern.PlayerRuns));
+        BetCandidate bet = Candidate(engine.Observe(snapshot, Now()));
+        Equal(BetSide.Player, bet.Side); Equal(100m, bet.Amount); Equal(1, bet.Attempt);
+        Equal(StrategyPattern.PlayerRuns, engine.State.Tables[1].ActiveChase!.Pattern);
+        foreach (int[] history in new int[][]
+        {
+            example[..^1],                                  // 第 4 段连还没结束
+            [.. example, 1],                                // 第二口庄，已过触发时机
+            [1, 2, 2, 1, 2, 2, 2, 1, 1, 2, 2, 2, 1, 1, 1, 2, 1],   // 第 4 段只有 1 口闲（单跳）
+            [2, 2, 1, 2, 1, 2, 2, 2, 1, 2, 2, 1],           // 中间有单口闲打断，只剩 2 段连
+            [2, 2, 1, 2, 2, 1, 2, 2, 1]                     // 只有 3 段连
+        })
+        {
+            var (other, otherSnapshot) = Ready(history, Patterns(StrategyPattern.PlayerRuns));
+            False(other.Observe(otherSnapshot, Now()).OfType<BetRequestedEvent>().Any());
+        }
+        // 庄闲互换不触发：四连闲只看闲连、只买闲。
+        var (mirror, mirrorSnapshot) = Ready([.. example.Select(v => 3 - v)], Patterns(StrategyPattern.PlayerRuns));
+        False(mirror.Observe(mirrorSnapshot, Now()).OfType<BetRequestedEvent>().Any());
+        // 和局不影响连的判断；“触发走势 仅闲”和“方向 顺向”不影响四连闲。
+        var strategy = new StrategySettings
+        {
+            Patterns = [StrategyPattern.PlayerRuns], TriggerSide = StrategyTriggerSide.PlayerOnly, Direction = StrategyDirection.Follow
+        };
+        var (filtered, filteredSnapshot) = Ready([2, 3, 2, 1, 2, 2, 1, 2, 2, 3, 1, 2, 2, 1], strategy);
+        Equal(BetSide.Player, Candidate(filtered.Observe(filteredSnapshot, Now())).Side);
+        int P(int[] h) => PatternDetector.Progress(PatternDetector.RecentRuns(h), StrategyPattern.PlayerRuns);
+        Equal(0, P([1, 2]));
+        Equal(1, P([1, 2, 2]));
+        Equal(1, P([2, 2, 1]));
+        Equal(1, P([2, 2, 1, 2]));
+        Equal(2, P([2, 2, 1, 2, 2]));
+        Equal(4, P(example));
+        Equal(4, PatternDetector.RequiredHands(StrategyPattern.PlayerRuns, 6));
+    }),
+    ("Four player runs chase 100 300 700 1500 on player and stop", () =>
+    {
+        int[] example = [2, 2, 1, 2, 2, 1, 2, 2, 1, 2, 2, 1];
+        var (engine, snapshot) = Ready(example, Patterns(StrategyPattern.PlayerRuns));
+        decimal[] expected = [100m, 300m, 700m, 1500m];
+        for (int attempt = 0; attempt < expected.Length; attempt++)
+        {
+            BetCandidate bet = SubmitAndAccept(engine, Candidate(engine.Observe(snapshot, Now().AddMinutes(attempt))));
+            Equal(BetSide.Player, bet.Side); Equal(expected[attempt], bet.Amount); Equal(attempt + 1, bet.Attempt);
+            if (attempt == 1)
+            {
+                // 和局不消耗档位，下一局仍是 300。
+                snapshot = snapshot with { GameSeq = snapshot.GameSeq + 1, History = [.. snapshot.History, 3] };
+                BetCandidate again = SubmitAndAccept(engine, Candidate(engine.Observe(snapshot, Now().AddMinutes(attempt))));
+                Equal(300m, again.Amount); Equal(2, again.Attempt);
+            }
+            snapshot = snapshot with { GameSeq = snapshot.GameSeq + 1, History = [.. snapshot.History, 1] };
+        }
+        ChaseCompletedEvent done = engine.Observe(snapshot, Now().AddMinutes(9)).OfType<ChaseCompletedEvent>().Single();
+        False(done.Won); True(engine.State.Tables[1].ActiveChase is null);
+
+        (engine, snapshot) = Ready(example, Patterns(StrategyPattern.PlayerRuns));
+        SubmitAndAccept(engine, Candidate(engine.Observe(snapshot, Now())));
+        snapshot = snapshot with { GameSeq = snapshot.GameSeq + 1, History = [.. snapshot.History, 1] };
+        BetCandidate second = SubmitAndAccept(engine, Candidate(engine.Observe(snapshot, Now().AddMinutes(1))));
+        Equal(300m, second.Amount);
+        snapshot = snapshot with { GameSeq = snapshot.GameSeq + 1, History = [.. snapshot.History, 2] };
+        True(engine.Observe(snapshot, Now().AddMinutes(2)).OfType<ChaseCompletedEvent>().Single().Won);
+        True(engine.State.Tables[1].ActiveChase is null);
+    }),
+    ("Four player runs use their own stakes and are part of the strategy id", () =>
+    {
+        var both = new StrategySettings { Patterns = [StrategyPattern.Streak, StrategyPattern.PlayerRuns], Stakes = [100, 200, 400] };
+        Equal("custom-v1-6-0-0-100_200_400-p0_6-trend2-lr100_300_700_1500", both.Id);
+        True(both.StakesFor(StrategyPattern.Streak).SequenceEqual([100m, 200m, 400m]));
+        True(both.StakesFor(StrategyPattern.PlayerRuns).SequenceEqual([100m, 300m, 700m, 1500m]));
+        Throws<ArgumentException>(() => (both with { PlayerRunStakes = [] }).Validate());
+        Throws<ArgumentException>(() => (both with { PlayerRunStakes = [100.5m] }).Validate());
+        True(both.Summary.Contains("四连闲买闲 100 → 300 → 700 → 1500"));
+    }),
     ("Alternation runs must match exactly", () =>
     {
         foreach (var (pattern, history) in new (StrategyPattern, int[])[]

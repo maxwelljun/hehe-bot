@@ -90,7 +90,7 @@
     const actionText = { start: '启动监控', stop: '停止监控', 'pause-orders': '暂停自动下单', 'resume-orders': '恢复自动下单', reconcile: '订单对账',
       'save-settings': '保存设置', 'reset-start': '重置状态并启动' };
     const patternOptions = [['Streak', '连续同色（顺势）'], ['SingleAlternation', '单跳 6 口'], ['DoubleAlternation', '二排 6 口'],
-      ['TripleAlternation', '三排 9 口'], ['OneTwoAlternation', '一拖二 6 口'], ['OneThreeAlternation', '一拖三 8 口']];
+      ['TripleAlternation', '三排 9 口'], ['OneTwoAlternation', '一拖二 6 口'], ['OneThreeAlternation', '一拖三 8 口'], ['PlayerRuns', '四连闲']];
     const triggerOptions = [['Both', '庄和闲'], ['BankerOnly', '仅庄'], ['PlayerOnly', '仅闲']];
     const directionOptions = [['Opposite', '反向'], ['Follow', '顺向']];
     const modeOptions = [['ReadOnly', '只读'], ['Simulation', '模拟'], ['Live', '真实']];
@@ -340,13 +340,14 @@
       const dis = can ? '' : 'disabled';
       host.innerHTML = `<div class="card"><h2>设置</h2><div class="form" id="settingsForm">
           <label>模式<select name="mode">${options(modeOptions, st.mode)}</select></label>
-          <label>识别模式（可多选）<div class="checks">${patternOptions.map(([v, t]) =>
+          <label>识别模式（可多选）<div class="checks">${patternOptions.filter(([v]) => v !== 'PlayerRuns' || st.playerRunStakes != null).map(([v, t]) =>
             `<label class="check"><input type="checkbox" name="patterns" value="${v}" ${st.patterns.includes(v) ? 'checked' : ''}>${t}</label>`).join('')}</div></label>
           <div class="two"><label>触发走势<select name="triggerSide">${options(triggerOptions, st.triggerSide)}</select></label>
             <label>方向<select name="direction">${options(directionOptions, st.direction)}</select></label></div>
           <div class="two"><label>连续次数<input name="streakLength" type="number" inputmode="numeric" min="2" max="20" value="${esc(st.streakLength)}"></label>
             <label>安全余量（秒）<input name="minimumSeconds" type="number" inputmode="numeric" min="1" max="60" value="${esc(st.minimumSeconds)}"></label></div>
           <label>金额序列（逗号分隔）<input name="stakes" inputmode="decimal" value="${esc(st.stakes)}"></label>
+          ${st.playerRunStakes == null ? '' : `<label>四连闲金额（逗号分隔）<input name="playerRunStakes" inputmode="decimal" value="${esc(st.playerRunStakes)}"></label>`}
           <div class="two"><label>每日上限<input name="dailyStakeLimit" type="number" inputmode="numeric" min="0" step="1" value="${esc(st.dailyStakeLimit)}"></label>
             <label>在途上限<input name="maxReservedStake" type="number" inputmode="numeric" min="0" step="1" value="${esc(st.maxReservedStake)}"></label></div>
           <label class="check"><input type="checkbox" name="playAcceptedSound" ${st.playAcceptedSound ? 'checked' : ''}>下注受理提示音</label>
@@ -358,7 +359,7 @@
           <button data-set="revert" ${dis}>撤销修改</button>
           <button class="danger" data-set="reset" ${dis}>重置状态并启动</button>
         </div>
-        <div class="muted" style="margin-top:8px">连续同色固定顺势，不受“方向”影响。“重置状态并启动”会清空桌台、追注、未完成订单和当日累计金额，只在需要从头开始时使用。</div></div>`;
+        <div class="muted" style="margin-top:8px">连续同色固定顺势，不受“方向”影响；四连闲固定买闲，用“四连闲金额”。“重置状态并启动”会清空桌台、追注、未完成订单和当日累计金额，只在需要从头开始时使用。</div></div>`;
       const form = $('settingsForm');
       form.addEventListener('input', markDirty);
       form.addEventListener('change', markDirty);
@@ -388,6 +389,7 @@
         mode: value('mode'), patterns, triggerSide: value('triggerSide'), direction: value('direction'),
         streakLength: number('streakLength'), minimumSeconds: number('minimumSeconds'), stakes: value('stakes'),
         dailyStakeLimit: number('dailyStakeLimit'), maxReservedStake: number('maxReservedStake'),
+        ...(form.querySelector('[name="playerRunStakes"]') ? { playerRunStakes: value('playerRunStakes') } : {}),
         playAcceptedSound: form.querySelector('[name="playAcceptedSound"]').checked
       };
     }
@@ -396,7 +398,7 @@
       let settings;
       try { settings = readSettings(); } catch (error) { notify(error.message, true); return; }
       const summary = `模式：${modeText(settings.mode)}\n识别：${settings.patterns.map(p => patternOptions.find(o => o[0] === p)[1]).join('、')}\n`
-        + `金额：${settings.stakes}\n每日上限：${settings.dailyStakeLimit}　在途上限：${settings.maxReservedStake}`;
+        + `金额：${settings.stakes}${settings.patterns.includes('PlayerRuns') ? '　四连闲：' + settings.playerRunStakes : ''}\n每日上限：${settings.dailyStakeLimit}　在途上限：${settings.maxReservedStake}`;
       const question = action === 'reset-start'
         ? '重置状态并启动会清空上次保存的桌台、追注、未完成订单、当日累计金额和防重复状态，然后按网页最新数据重新判断。\n\n'
           + '如果网站仍有未完成订单，重置后可能造成重复下注。请先核对网站订单记录。\n\n' + summary + '\n\n确认重置状态并启动？'

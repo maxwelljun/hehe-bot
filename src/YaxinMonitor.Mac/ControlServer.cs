@@ -449,7 +449,8 @@ internal sealed class ControlServer : IAsyncDisposable
                 triggerSide = _settings.Strategy.TriggerSide.ToString(),
                 streakLength = _settings.Strategy.StreakLength,
                 direction = _settings.Strategy.Direction.ToString(),
-                stakes = string.Join(",", _settings.Strategy.Stakes.Select(value => value.ToString("0.##")))
+                stakes = string.Join(",", _settings.Strategy.Stakes.Select(value => value.ToString("0.##"))),
+                playerRunStakes = string.Join(",", _settings.Strategy.PlayerRunStakes.Select(value => value.ToString("0.##")))
             },
             snapshot,
             reconciliationOrders = _service.GetReconciliationOrders(),

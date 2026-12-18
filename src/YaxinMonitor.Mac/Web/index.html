@@ -143,12 +143,14 @@
           <label class="check" title="最新 9 口三口一换，如庄庄庄闲闲闲庄庄庄"><input type="checkbox" value="TripleAlternation">三排（9 口）</label>
           <label class="check" title="最新 6 口一口两口交替，如庄闲闲庄闲闲，反向时第一档买庄，之后各档买闲"><input type="checkbox" value="OneTwoAlternation">一拖二（6 口）</label>
           <label class="check" title="最新 8 口一口三口交替，如庄闲闲闲庄闲闲闲，反向时第一档买庄，之后各档买闲"><input type="checkbox" value="OneThreeAlternation">一拖三（8 口）</label>
+          <label class="check" title="连续 4 段闲连（每段 2 口及以上，中间庄段长度不限），之后出现庄时买闲，用“四连闲金额”，中则结束，不中加档；不受方向、触发走势影响"><input type="checkbox" value="PlayerRuns">四连闲</label>
         </div>
         <label>模式<select id="mode"><option value="ReadOnly">只读</option><option value="Simulation">模拟</option><option value="Live">真实</option></select></label>
         <label>触发走势<select id="triggerSide"><option value="Both">庄和闲</option><option value="BankerOnly">仅庄</option><option value="PlayerOnly">仅闲</option></select></label>
         <label>连续次数<input id="streakLength" type="number" min="2" max="20"></label>
         <label title="只用于单跳、二排、三排、一拖二、一拖三；连续同色固定顺势">方向<select id="direction"><option value="Opposite">反向</option><option value="Follow">顺向</option></select></label>
         <label>金额序列<input id="stakes" inputmode="decimal"></label>
+        <label title="四连闲专用，逗号分隔，默认 100,300,700,1500">四连闲金额<input id="playerRunStakes" inputmode="decimal"></label>
         <label>每日上限<input id="dailyStakeLimit" type="number" min="0" step="1"></label>
         <label>在途上限<input id="maxReservedStake" type="number" min="0" step="1"></label>
         <label>安全余量（秒）<input id="minimumSeconds" type="number" min="1" max="60"></label>
@@ -227,7 +229,7 @@
 
   <script>
     const token = '__CONTROL_TOKEN__';
-    const ids = ['mode','triggerSide','streakLength','direction','stakes','dailyStakeLimit','maxReservedStake','minimumSeconds','playAcceptedSound'];
+    const ids = ['mode','triggerSide','streakLength','direction','stakes','playerRunStakes','dailyStakeLimit','maxReservedStake','minimumSeconds','playAcceptedSound'];
     let settingsLoaded = false;
     let reconciliationOrders = [];
     let currentOrder = null;
@@ -252,7 +254,7 @@
     function formSettings() {
       return {
         mode: value('mode'), patterns: patternBoxes().filter(box => box.checked).map(box => box.value), triggerSide: value('triggerSide'), streakLength: number('streakLength'),
-        direction: value('direction'), stakes: value('stakes'), dailyStakeLimit: number('dailyStakeLimit'),
+        direction: value('direction'), stakes: value('stakes'), playerRunStakes: value('playerRunStakes'), dailyStakeLimit: number('dailyStakeLimit'),
         maxReservedStake: number('maxReservedStake'), minimumSeconds: number('minimumSeconds'),
         playAcceptedSound: $('playAcceptedSound').checked
       };

@@ -41,6 +41,8 @@ internal sealed record SettingsRequest
     public int StreakLength { get; init; } = 6;
     public string Direction { get; init; } = "Opposite";
     public string Stakes { get; init; } = "10,20,40";
+    // 1.7.7 起：四连闲金额序列。旧的手机页面/Mac 页面不发送时保留原值。
+    public string? PlayerRunStakes { get; init; }
 
     public static SettingsRequest From(YaxinSettings settings) => new()
     {
@@ -53,7 +55,8 @@ internal sealed record SettingsRequest
         TriggerSide = settings.Strategy.TriggerSide.ToString(),
         StreakLength = settings.Strategy.StreakLength,
         Direction = settings.Strategy.Direction.ToString(),
-        Stakes = string.Join(",", settings.Strategy.Stakes.Select(value => value.ToString("0")))
+        Stakes = string.Join(",", settings.Strategy.Stakes.Select(value => value.ToString("0"))),
+        PlayerRunStakes = string.Join(",", settings.Strategy.PlayerRunStakes.Select(value => value.ToString("0")))
     };
 
     public YaxinSettings ToSettings(YaxinSettings current)
@@ -65,9 +68,8 @@ internal sealed record SettingsRequest
             .ToArray();
         if (!Enum.TryParse(TriggerSide, out StrategyTriggerSide triggerSide)) throw new ArgumentException("触发走势无效。");
         if (!Enum.TryParse(Direction, out StrategyDirection direction)) throw new ArgumentException("下注方向无效。");
-        decimal[] stakes = (Stakes ?? "").Split([',', '，', ';', '；', ' '], StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
-            .Select(value => decimal.TryParse(value, out decimal amount) ? amount : throw new ArgumentException($"无法识别金额：{value}"))
-            .ToArray();
+        decimal[] stakes = ParseStakes(Stakes);
+        decimal[] playerRunStakes = PlayerRunStakes is null ? current.Strategy.PlayerRunStakes : ParseStakes(PlayerRunStakes);
         var settings = current with
         {
             Mode = mode,
@@ -81,12 +83,17 @@ internal sealed record SettingsRequest
                 TriggerSide = triggerSide,
                 StreakLength = StreakLength,
                 Direction = direction,
-                Stakes = stakes
+                Stakes = stakes,
+                PlayerRunStakes = playerRunStakes
             }
         };
         settings.Validate();
         return settings;
     }
+
+    private static decimal[] ParseStakes(string? text) => (text ?? "").Split([',', '，', ';', '；', ' '], StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
+        .Select(value => decimal.TryParse(value, out decimal amount) ? amount : throw new ArgumentException($"无法识别金额：{value}"))
+        .ToArray();
 }
 
 /// <summary>

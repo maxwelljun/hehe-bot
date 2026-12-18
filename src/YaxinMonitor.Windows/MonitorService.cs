@@ -640,6 +640,12 @@ internal sealed class MonitorService : IAsyncDisposable
             int hands = PatternDetector.Progress(runs, pattern);
             int required = PatternDetector.RequiredHands(pattern, strategy.StreakLength);
             closeness = Math.Max(closeness, Math.Min(hands, required) / (double)required);
+            if (pattern == StrategyPattern.PlayerRuns)
+            {
+                // 四连闲按段计数，已有 1 段闲连才显示。
+                if (hands > 0) parts.Add($"四连闲 {hands}/{required}");
+                continue;
+            }
             if (pattern == StrategyPattern.Streak || hands <= runs[0].Count) continue;
             parts.Add($"{AlternationName(pattern)} {hands}/{required}");
         }
