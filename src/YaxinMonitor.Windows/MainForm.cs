@@ -315,7 +315,7 @@ internal sealed class MainForm : Form
         _toolTips.SetToolTip(_patterns[3].Box, "最新 9 口三口一换，如庄庄庄闲闲闲庄庄庄。");
         _toolTips.SetToolTip(_patterns[4].Box, "最新 6 口一口两口交替，如庄闲闲庄闲闲，反向时第一档买庄，之后各档买闲。");
         _toolTips.SetToolTip(_patterns[5].Box, "最新 8 口一口三口交替，如庄闲闲闲庄闲闲闲，反向时第一档买庄，之后各档买闲。");
-        _toolTips.SetToolTip(_patterns[6].Box, "连续 4 段闲连（每段 2 口及以上，中间庄段长度不限），再出一段庄后出现第一口闲时买闲（预估第 5 段连），如庄闲闲庄闲闲闲庄庄闲闲闲庄庄庄闲闲庄闲。用“四连闲金额”，中则结束，不中加档，不受“方向”“触发走势”影响。");
+        _toolTips.SetToolTip(_patterns[6].Box, "连续 4 段闲连（每段 2 口及以上，中间庄段长度不限），再出一段庄后出现第一口闲时买闲（预估第 5 段连），如庄闲闲庄闲闲闲庄庄闲闲闲庄庄庄闲闲庄闲。用“四连闲金额”，中则结束；不中就等再见到闲才打下一档，不受“方向”“触发走势”影响。");
         _toolTips.SetToolTip(_playerRunStakes, "四连闲专用金额序列，逗号分隔，默认 100,300,700,1500。");
         _toolTips.SetToolTip(_start, "使用当前设置启动监控，并恢复上次运行状态。");
         _toolTips.SetToolTip(_stop, "停止监控服务。专用 Chrome 不会关闭。");

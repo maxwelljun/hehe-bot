@@ -609,7 +609,10 @@ internal sealed class MonitorService : IAsyncDisposable
                 IReadOnlyList<ResultRun> runs = PatternDetector.RecentRuns(table.History);
                 _engine.State.Tables.TryGetValue(table.TableId, out TableRuntimeState? runtime);
                 string chase = runtime?.ActiveChase is { } active
-                    ? $"{settings.Strategy.PatternText(active.Pattern)} · 第 {active.AttemptIndex + 1} 档 / {active.Status}" : "-";
+                    ? $"{settings.Strategy.PatternText(active.Pattern)} · 第 {active.AttemptIndex + 1} 档 / "
+                        + (active is { Pattern: StrategyPattern.PlayerRuns, Status: ChaseStatus.Ready } && runs is not [{ Side: BaccaratOutcome.Player }, ..]
+                            ? "等见到闲" : active.Status.ToString())
+                    : "-";
                 (string latest, double closeness) = DescribeTrend(runs, settings.Strategy);
                 return new TableViewState(table.TableId, table.TableName, table.State, table.ShoeSeq, table.GameSeq,
                     latest, runs.Count == 0 ? 0 : runs[0].Count, chase, table.RemainingMilliseconds / 1000, closeness);

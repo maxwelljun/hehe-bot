@@ -604,15 +604,26 @@ var tests = new (string Name, Action Run)[]
                 Equal(300m, again.Amount); Equal(2, again.Attempt);
             }
             snapshot = snapshot with { GameSeq = snapshot.GameSeq + 1, History = [.. snapshot.History, 1] };
+            if (attempt == expected.Length - 1) break;
+            // 没中（开庄）后要等再见到闲才打下一档：连续开庄时不下单。
+            False(engine.Observe(snapshot, Now().AddMinutes(attempt)).OfType<BetRequestedEvent>().Any());
+            snapshot = snapshot with { GameSeq = snapshot.GameSeq + 1, History = [.. snapshot.History, 1] };
+            False(engine.Observe(snapshot, Now().AddMinutes(attempt)).OfType<BetRequestedEvent>().Any());
+            snapshot = snapshot with { GameSeq = snapshot.GameSeq + 1, History = [.. snapshot.History, 2] };
         }
         ChaseCompletedEvent done = engine.Observe(snapshot, Now().AddMinutes(9)).OfType<ChaseCompletedEvent>().Single();
         False(done.Won); True(engine.State.Tables[1].ActiveChase is null);
 
         (engine, snapshot) = Ready(example, Patterns(StrategyPattern.PlayerRuns));
         SubmitAndAccept(engine, Candidate(engine.Observe(snapshot, Now())));
+        // 庄闲闲 庄 闲闲闲 庄庄 闲闲闲 庄庄庄 闲闲 庄闲庄：第一次打闲没中，等下一口闲再打第二次。
         snapshot = snapshot with { GameSeq = snapshot.GameSeq + 1, History = [.. snapshot.History, 1] };
+        var waiting = engine.Observe(snapshot, Now().AddMinutes(1));
+        False(waiting.OfType<BetRequestedEvent>().Any());
+        False(waiting.OfType<ChaseCompletedEvent>().Any());
+        snapshot = snapshot with { GameSeq = snapshot.GameSeq + 1, History = [.. snapshot.History, 2] };
         BetCandidate second = SubmitAndAccept(engine, Candidate(engine.Observe(snapshot, Now().AddMinutes(1))));
-        Equal(300m, second.Amount);
+        Equal(300m, second.Amount); Equal(BetSide.Player, second.Side);
         snapshot = snapshot with { GameSeq = snapshot.GameSeq + 1, History = [.. snapshot.History, 2] };
         var events = engine.Observe(snapshot, Now().AddMinutes(2));
         True(events.OfType<ChaseCompletedEvent>().Single().Won);

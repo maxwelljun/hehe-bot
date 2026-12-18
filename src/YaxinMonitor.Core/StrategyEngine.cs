@@ -86,6 +86,7 @@ public sealed class StrategyEngine
         }
 
         if (table.ActiveChase is { Status: ChaseStatus.Ready } chase
+            && (chase.Pattern != StrategyPattern.PlayerRuns || runs is [{ Side: BaccaratOutcome.Player }, ..])
             && string.Equals(snapshot.State, "A", StringComparison.Ordinal)
             && snapshot.RemainingMilliseconds >= MinimumRemainingMilliseconds
             && !chase.AttemptedGameSeqs.Contains(snapshot.GameSeq))
